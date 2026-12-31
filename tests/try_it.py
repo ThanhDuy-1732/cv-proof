@@ -78,13 +78,21 @@ def g(*a): subprocess.run(["git", "-C", str(R2), *a], check=True, env=dict(ENV, 
 g("init", "-q")
 (R2 / "a.yml").write_text("db:\n  pass: %s\nencryption_key: %s\nclient_secret: |\n  %s\nport: 8080\n" % (PW, PW, PW), encoding="utf-8")
 (R2 / "n.txt").write_text("hello\n", encoding="utf-8"); (R2 / ".gitattributes").write_text("*.txt diff=x\n", encoding="utf-8")
+PW2 = "bi" + "-mat-thu-hai"
+(R2 / "b.yml").write_text("# x\u2028y\fz\napi_key: !!str |\n  %s\ntoken: &t >-\n  %s\nsecret:\n  %s\ndb_password: \"abc\n  %s\"\nport: 9090\n" % (PW2, PW2, PW2, PW2), encoding="utf-8")
 g("add", "-A"); g("commit", "-q", "-m", "init"); g("config", "diff.x.textconv", "touch '%s'; cat" % (X / "ran"))
 run("safe_git.py", "init", "--repo", R2, "--kind", "employer", "--me", LAN[1], home=H2)
 c, o = run("safe_git.py", "init", "--repo", R2, "--kind", "private", "--id", "khac", home=H2); ok("không gỡ được cờ công ty bằng tên khác", c != 0, o)
 H3 = X / "home3"; H3.mkdir(); run("safe_git.py", "init", "--repo", R2, "--kind", "private", "--me", LAN[1], home=H3)
 c, o = run("safe_git.py", "show", "repo", "a.yml", "1:9", home=H3); c2, o2 = run("safe_git.py", "find", "repo", "khong-phai", home=H3)
 ok("che pass, encryption_key và khối YAML", PW not in o + o2 and "8080" in o, o + o2)
+c, o = run("safe_git.py", "show", "repo", "b.yml", "1:20", home=H3); c2, o2 = run("safe_git.py", "find", "repo", "mat-thu", home=H3)
+ok("che khối có thẻ, neo, giá trị xuống dòng, kể cả khi có ký tự ngắt dòng lạ", PW2 not in o + o2 and "9090" in o, o + o2)
 run("safe_git.py", "show", "repo", "n.txt", "1:1", home=H3); ok("không chạy textconv của repo", not (X / "ran").exists())
+R3 = X / "ban-sao"; subprocess.run(["git", "clone", "-q", str(R2), str(R3)], check=True, env=ENV)
+c, o = run("safe_git.py", "init", "--repo", R3, "--kind", "private", home=H2); ok("bản clone của repo công ty không khai được là private", c != 0, o)
+R4 = X / "khac-han"; subprocess.run(["git", "init", "-q", str(R4)], check=True, env=ENV)
+c, o = run("safe_git.py", "init", "--repo", R4, "--kind", "private", home=H2); ok("repo khác hẳn vẫn khai được", c == 0, o)
 shutil.rmtree(X, ignore_errors=True)
 
 # --- dữ liệu mẫu cho check_cv.py ---

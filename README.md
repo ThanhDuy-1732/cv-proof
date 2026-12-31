@@ -32,6 +32,7 @@ Mỗi ý nhận một kết luận: `proven`, `partial`, `needs_you`, `confirmed
 - Nội dung mà agent đọc (CV, đoạn code đã che) **được gửi tới nhà cung cấp model** của agent bạn dùng.
 - `safe_git.py` che khoá, mật khẩu, email và không mở `.env`. Việc che dựa trên mẫu nên có thể sót. Đừng coi đó là bảo đảm.
 - Repo của công ty: chỉ dùng khi công ty cho phép đưa vào công cụ AI. Kể cả khi đó script chỉ in số tổng.
+- Việc chặn repo công ty là để tránh làm nhầm, không phải ranh giới bảo mật: agent có quyền chạy lệnh trên máy bạn vẫn có thể đi vòng qua script.
 - Cổng soát chỉ kiểm mã dẫn, con số và từ khoá. Bạn vẫn phải tự đọc lại CV.
 
 ## Phát triển / Development

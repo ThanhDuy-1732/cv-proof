@@ -44,13 +44,19 @@ DOC_RULE = re.compile(r"((?i:" + WORD + r")[\"'`]?\s*[:=]\s*)[\"'`]?(?=\S*\d)[^\
 SECRET_ATTR = re.compile(r"\b(?:name|key)\s*=\s*([\"'])(?i:" + WORD + r")\1")
 VALUE_ATTR = re.compile(r"(\bvalue\s*=\s*([\"']))(?!\$\{[^}:]*\}\2)(?:(?!\2).)+")
 
-YAML_BLOCK = re.compile(r"\s*(?:-\s+)?[\"']?(?i:" + WORD + r")[\"']?\s*:\s*[|>][-+0-9]*\s*(?:#.*)?$")
+YAML_BLOCK = re.compile(r"\s*(?:-\s+)?[\"']?(?i:" + WORD + r")[\"']?\s*:(?:\s.*)?$")
 
-def yaml_secret_lines(lines, path):
-    """Số dòng nằm trong khối | hoặc > của một khoá nhạy cảm: che cả dòng."""
+def lines(text):
+    """Đánh số dòng như git: chỉ ngắt ở \\n, không ngắt ở \\f hay U+2028."""
+    out = text.split("\n")
+    if out[-1] == "": out.pop()
+    return [x.rstrip("\r") for x in out]
+
+def yaml_secret_lines(body, path):
+    """Số dòng thụt vào dưới một khoá nhạy cảm (giá trị viết kiểu gì cũng vậy, thà che thừa): che cả dòng."""
     out, ind = set(), None
     if not re.search(r"\.ya?ml$", path, re.I): return out
-    for n, t in enumerate(lines, 1):
+    for n, t in enumerate(body, 1):
         depth = len(t) - len(t.lstrip())
         if ind is not None:
             if not t.strip() or depth > ind: out.add(n); continue
@@ -109,6 +115,13 @@ def pick(src, rid):
             return r
     die("repo '%s' chưa khai báo. Đang có: %s" % (rid, ", ".join(r["id"] for r in src["repos"])))
 
+def identity(p):
+    """Dấu nhận repo không phụ thuộc chỗ để: commit gốc và địa chỉ remote."""
+    roots = git(p, "rev-list", "--max-parents=0", "HEAD", ok=(0, 128)).split()
+    urls = git(p, "config", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).splitlines()
+    norm = (re.sub(r"^\w+://|^[^@/\s]+@|\.git/?$|/$", "", u.split(" ", 1)[1].strip().lower()) for u in urls)
+    return sorted(set(roots) | {re.sub(r"^[^@/]+@", "", u).replace(":", "/") for u in norm})
+
 def init(a):
     top = Path(git(Path(a.repo).expanduser(), "rev-parse", "--show-toplevel").strip())
     old = [f for f in [MINE] + OTHER if f.exists()]  # dùng lại khai báo của skill kia nếu có
@@ -123,9 +136,15 @@ def init(a):
         return (d if d.is_absolute() else Path(p) / d).resolve()
     me_dir = common(top)
     same = [r for r in src["repos"] if r["id"] == rid or (Path(r["path"]).is_dir() and common(r["path"]) == me_dir)]
-    if a.kind != "employer" and any(r["kind"] == "employer" for r in same):
-        die("repo này đã khai là của công ty, không đổi loại bằng lệnh. Nếu khai nhầm, người dùng tự sửa %s." % MINE)
-    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok)}]
+    mark = identity(top)
+    def is_company(r):
+        if r["kind"] != "employer": return False
+        if r in same: return True
+        old_mark = r.get("identity") or (identity(r["path"]) if Path(r["path"]).is_dir() else None)
+        return old_mark is None or bool(set(old_mark) & set(mark))  # không kiểm được thì coi là trùng
+    if a.kind != "employer" and any(map(is_company, src["repos"])):
+        die("repo này trùng, hoặc không kiểm được là khác, với một repo đã khai là của công ty. Nếu khai nhầm, người dùng tự sửa %s." % MINE)
+    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok), "identity": mark}]
     MINE.parent.mkdir(mode=0o700, exist_ok=True)
     MINE.write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8"); MINE.chmod(0o600)
     print("Đã khai báo %s (%s). Email của bạn: %s" % (rid, a.kind, ", ".join(hide(m) for m in src["me"]) or "CHƯA CÓ, thêm --me"))
@@ -180,7 +199,7 @@ def scan(a):
 def blame(path, f, n, m=None):
     out = git(path, "blame", "--no-textconv", "--line-porcelain", "-w", "-L", "%d,%d" % (n, m or n), "HEAD", "--", f)
     rows, cur = [], {}
-    for ln in out.splitlines():
+    for ln in lines(out):
         if re.match(r"^[0-9a-f]{40} \d+ \d+", ln): cur = {"h": ln[:10], "n": int(ln.split()[2])}
         elif ln.startswith("author-mail "): cur["mail"] = ln[12:].strip("<>").lower()
         elif ln.startswith("\t"): cur["text"] = ln[1:]; rows.append(cur)
@@ -197,7 +216,7 @@ def find(a):
     src, _ = load(); r = pick(src, a.id); me = set(src["me"]); path = r["path"]
     for pat in a.pattern:
         hits, secret = [], {}
-        for ln in git(path, "grep", "-n", "-z", "-I", "-i", "-E", "-e", pat, "HEAD", "--", ok=(0, 1)).splitlines():
+        for ln in git(path, "grep", "-n", "-z", "-I", "-i", "-E", "-e", pat, "HEAD", "--", ok=(0, 1)).split("\n")[:-1]:
             f, n, text = ln.split("\0", 2); f = f.split(":", 1)[1]
             if not NOISE.search(f) and not BLOCK.search(f): hits.append((f, int(n), text))
         print("\n### '%s' trong %s: %d dòng" % (pat, r["id"], len(hits)))
@@ -208,7 +227,7 @@ def find(a):
         order = sorted(hits, key=lambda h: (bool(DOC.search(h[0])), bool(TEST.search(h[0]))))
         for f, n, text in order[:20]:
             b = blame(path, f, n)[0]
-            if f not in secret: secret[f] = yaml_secret_lines(git(path, "show", "HEAD:" + f).splitlines(), f)
+            if f not in secret: secret[f] = yaml_secret_lines(lines(git(path, "show", "HEAD:" + f)), f)
             if n in secret[f]: text = "[ĐÃ CHE]"
             print("  %s:%d  %s %s | %s" % (hidepath(f), n, b["h"], "BẠN" if b["mail"] in me else "người khác", hide(text.strip(), f)[:110]))
         if len(hits) > 20: print("  ... còn %d dòng, thu hẹp mẫu tìm" % (len(hits) - 20))
@@ -224,7 +243,7 @@ def show(a):
     if r["kind"] == "employer": die("không xem nội dung repo công ty.")
     if BLOCK.search(a.file): die("%s là loại file hay chứa khoá, không mở." % a.file)
     if not re.match(r"^\d+:\d+$", a.range): die("đoạn cần xem viết dạng DAU:CUOI, ví dụ 10:40")
-    x, y = map(int, a.range.split(":")); body = git(r["path"], "show", "HEAD:" + a.file).splitlines(); total = len(body)
+    x, y = map(int, a.range.split(":")); body = lines(git(r["path"], "show", "HEAD:" + a.file)); total = len(body)
     secret = yaml_secret_lines(body, a.file)
     x = max(x, 1); y = min(y, total, x + 119)
     if x > total: die("%s chỉ có %d dòng" % (a.file, total))

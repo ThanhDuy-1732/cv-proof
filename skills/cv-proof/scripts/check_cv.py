@@ -79,7 +79,7 @@ def evidence(quiet=False):
         for n in c.get("numbers", []):
             m = re.fullmatch(r"([^:]+):(.+):(\d+)", n.get("source", "")); r = repos.get(m.group(1)) if m else None
             if not r or r["kind"] == "employer": E("nguồn của số %s phải dạng repo:file:dòng" % n.get("value")); continue
-            body = sg.git(r["path"], "show", "HEAD:" + m.group(2), ok=(0, 128)).splitlines(); k = int(m.group(3))
+            body = sg.lines(sg.git(r["path"], "show", "HEAD:" + m.group(2), ok=(0, 128))); k = int(m.group(3))
             if not (0 < k <= len(body)) or not nums(str(n["value"])) <= nums(body[k - 1], True): E("số %s không có ở %s" % (n["value"], n["source"]))
         for key in ("text_vi", "text_en"):
             extra = nums(c.get(key, "")) - allowed(c)
