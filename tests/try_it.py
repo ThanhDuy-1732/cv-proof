@@ -102,6 +102,12 @@ c, o = run("safe_git.py", "show", "ban-sao", "n.txt", "1:1", home=H5); ok("khai 
 R6 = X / "nong"; (R2 / "n.txt").write_text("hello 2\n", encoding="utf-8"); g("commit", "-qam", "hai")
 subprocess.run(["git", "clone", "-q", "--depth", "1", R2.as_uri(), str(R6)], check=True, env=ENV)
 c, o = run("safe_git.py", "init", "--repo", R6, "--kind", "private", home=H2); ok("clone nông của repo công ty không khai được", c != 0, o)
+c, o = run("safe_git.py", "init", "--repo", R4, "--kind", "employer", "--id", "repo", home=H2); ok("trùng tên không ghi đè repo công ty", c != 0 and "--id" in o, o)
+R7 = X / "nhanh-khac"; subprocess.run(["git", "clone", "-q", str(R2), str(R7)], check=True, env=ENV)
+subprocess.run(["git", "-C", str(R7), "checkout", "-q", "--orphan", "moi"], check=True, env=ENV)
+subprocess.run(["git", "-C", str(R7), "commit", "-q", "--allow-empty", "-m", "moi"], check=True, env=e4)
+subprocess.run(["git", "-C", str(R7), "remote", "remove", "origin"], check=True, env=ENV)
+c, o = run("safe_git.py", "init", "--repo", R7, "--kind", "private", home=H2); ok("đứng ở nhánh mồ côi vẫn nhận ra repo công ty", c != 0, o)
 shutil.rmtree(X, ignore_errors=True)
 
 # --- dữ liệu mẫu cho check_cv.py ---

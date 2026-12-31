@@ -124,7 +124,7 @@ def common(p):  # worktree của cùng một repo có chung thư mục này
 def identity(p):
     """Dấu nhận repo không phụ thuộc chỗ để: commit gốc và địa chỉ remote. None là không kiểm được."""
     if not Path(p).is_dir() or git(p, "rev-parse", "--is-shallow-repository", ok=(0, 128)).strip() != "false": return None
-    roots = git(p, "rev-list", "--max-parents=0", "HEAD", ok=(0, 128)).split()
+    roots = git(p, "rev-list", "--max-parents=0", "HEAD", "--all", ok=(0, 128)).split()
     if not roots: return None
     urls = git(p, "config", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).splitlines()
     norm = (re.sub(r"^\w+://|^[^@/\s]+@|\.git/?$|/$", "", u.split(" ", 1)[1].strip().lower()) for u in urls)
@@ -154,7 +154,13 @@ def init(a):
     same = [r for r in src["repos"] if r["id"] == rid or (Path(r["path"]).is_dir() and common(r["path"]) == common(top))]
     if a.kind != "employer" and (any(r["kind"] == "employer" for r in same) or company_clash(top, src["repos"])):
         die("repo này trùng, hoặc không kiểm được là khác, với một repo đã khai là của công ty. Nếu khai nhầm, người dùng tự sửa %s." % MINE)
-    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok), "identity": sorted(identity(top) or [])}]
+    mark = identity(top) or set()
+    for r in same:
+        moved = not Path(r["path"]).is_dir()
+        if not moved and common(r["path"]) != common(top) or moved and r["kind"] == "employer" and not mark & set(r.get("identity") or []):
+            die("tên '%s' đang dùng cho repo khác. Thêm --id TEN_KHAC." % r["id"])
+        mark |= set(r.get("identity") or [])
+    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok), "identity": sorted(mark)}]
     MINE.parent.mkdir(mode=0o700, exist_ok=True)
     MINE.write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8"); MINE.chmod(0o600)
     print("Đã khai báo %s (%s). Email của bạn: %s" % (rid, a.kind, ", ".join(hide(m) for m in src["me"]) or "CHƯA CÓ, thêm --me"))
