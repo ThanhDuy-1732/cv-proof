@@ -24,7 +24,7 @@ TEST = re.compile(r"(^|/)(test|tests|__tests__|spec|e2e)/|(Test|IT)\.java$|\.(te
 CONF = re.compile(r"\.(env|properties|ya?ml|toml|ini|conf|cfg|json|xml|sh)$|(^|/)(Dockerfile|docker-compose[^/]*)$", re.I)
 AI = re.compile(r"co-authored-by:.*(claude|copilot|cursor|codex|gemini|aider|devin)|generated with .*(claude|codex|cursor)", re.I)
 
-WORD = r"[\w.\-]*(?:passw(?:or)?d|pwd|secret|token|api[_\-.]?key|access[_\-.]?key|private[_\-.]?key|credential|jwt)[\w.\-]*"
+WORD = r"[\w.\-]*(?:passw(?:or)?d|pwd|secret|token|api[_\-.]?key|access[_\-.]?key|private[_\-.]?key|(?:encryption|auth|signing|master|account|shared)[_\-.]?key|(?<![A-Za-z])pass(?![A-Za-z])|passphrase|credential|jwt)[\w.\-]*"
 LONG = re.compile(r"\b[A-Fa-f0-9]{32,}\b|(?<![\w/.])[A-Za-z0-9+/]{48,}={0,2}(?![\w/])")
 RULES = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*"), "[ĐÃ CHE: private key]"),
@@ -43,6 +43,20 @@ DOC_RULE = re.compile(r"((?i:" + WORD + r")[\"'`]?\s*[:=]\s*)[\"'`]?(?=\S*\d)[^\
 
 SECRET_ATTR = re.compile(r"\b(?:name|key)\s*=\s*([\"'])(?i:" + WORD + r")\1")
 VALUE_ATTR = re.compile(r"(\bvalue\s*=\s*([\"']))(?!\$\{[^}:]*\}\2)(?:(?!\2).)+")
+
+YAML_BLOCK = re.compile(r"\s*(?:-\s+)?[\"']?(?i:" + WORD + r")[\"']?\s*:\s*[|>][-+0-9]*\s*(?:#.*)?$")
+
+def yaml_secret_lines(lines, path):
+    """Số dòng nằm trong khối | hoặc > của một khoá nhạy cảm: che cả dòng."""
+    out, ind = set(), None
+    if not re.search(r"\.ya?ml$", path, re.I): return out
+    for n, t in enumerate(lines, 1):
+        depth = len(t) - len(t.lstrip())
+        if ind is not None:
+            if not t.strip() or depth > ind: out.add(n); continue
+            ind = None
+        if YAML_BLOCK.match(t): ind = depth
+    return out
 
 TERMS = None  # từ khai qua --hide; None là chưa nạp
 
@@ -74,8 +88,8 @@ def hidepath(p):  # như hide() nhưng không coi đường dẫn dài là khoá
 def die(msg): sys.exit("DỪNG: " + msg)
 
 def git(repo, *args, ok=(0,)):
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C")
-    p = subprocess.run(["git", "--no-pager", "-c", "core.quotepath=off", "-C", str(repo), *args], capture_output=True, env=env)
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
+    p = subprocess.run(["git", "--no-pager", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", str(repo), *args], capture_output=True, env=env)
     if p.returncode not in ok: die("git %s: %s" % (args[0], hide(p.stderr.decode("utf-8", "replace").strip())))
     return p.stdout.decode("utf-8", "replace")
 
@@ -104,13 +118,20 @@ def init(a):
     src["me"] = sorted({unicodedata.normalize("NFKC", m).strip().lower() for m in [*src["me"], *me] if m})
     src["hide"] = sorted(set(src["hide"]) | set(a.hide or []))
     rid = a.id or top.name
-    src["repos"] = [r for r in src["repos"] if r["id"] != rid] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok)}]
+    def common(p):  # worktree của cùng một repo có chung thư mục này
+        d = Path(git(p, "rev-parse", "--git-common-dir", ok=(0, 128)).strip() or ".git")
+        return (d if d.is_absolute() else Path(p) / d).resolve()
+    me_dir = common(top)
+    same = [r for r in src["repos"] if r["id"] == rid or (Path(r["path"]).is_dir() and common(r["path"]) == me_dir)]
+    if a.kind != "employer" and any(r["kind"] == "employer" for r in same):
+        die("repo này đã khai là của công ty, không đổi loại bằng lệnh. Nếu khai nhầm, người dùng tự sửa %s." % MINE)
+    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok)}]
     MINE.parent.mkdir(mode=0o700, exist_ok=True)
     MINE.write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8"); MINE.chmod(0o600)
     print("Đã khai báo %s (%s). Email của bạn: %s" % (rid, a.kind, ", ".join(hide(m) for m in src["me"]) or "CHƯA CÓ, thêm --me"))
 
 def commits(path):
-    raw = git(path, "log", "--no-merges", "--numstat", "--no-renames", "--date=short", "--format=%x1e%H%x1f%aE%x1f%aN%x1f%ad%x1f%s%x1f%b%x1d")
+    raw = git(path, "log", "--no-textconv", "--no-ext-diff", "--no-merges", "--numstat", "--no-renames", "--date=short", "--format=%x1e%H%x1f%aE%x1f%aN%x1f%ad%x1f%s%x1f%b%x1d")
     for rec in raw.split("\x1e")[1:]:
         head, _, stat = rec.partition("\x1d")
         h, mail, name, day, subj, body = head.split("\x1f", 5)
@@ -157,7 +178,7 @@ def scan(a):
             print("  %s %s +%d %s%s" % (c["h"][:10], c["day"], add, hide(c["subj"])[:90], flag))
 
 def blame(path, f, n, m=None):
-    out = git(path, "blame", "--line-porcelain", "-w", "-L", "%d,%d" % (n, m or n), "HEAD", "--", f)
+    out = git(path, "blame", "--no-textconv", "--line-porcelain", "-w", "-L", "%d,%d" % (n, m or n), "HEAD", "--", f)
     rows, cur = [], {}
     for ln in out.splitlines():
         if re.match(r"^[0-9a-f]{40} \d+ \d+", ln): cur = {"h": ln[:10], "n": int(ln.split()[2])}
@@ -175,7 +196,7 @@ def ls(a):
 def find(a):
     src, _ = load(); r = pick(src, a.id); me = set(src["me"]); path = r["path"]
     for pat in a.pattern:
-        hits = []
+        hits, secret = [], {}
         for ln in git(path, "grep", "-n", "-z", "-I", "-i", "-E", "-e", pat, "HEAD", "--", ok=(0, 1)).splitlines():
             f, n, text = ln.split("\0", 2); f = f.split(":", 1)[1]
             if not NOISE.search(f) and not BLOCK.search(f): hits.append((f, int(n), text))
@@ -187,10 +208,12 @@ def find(a):
         order = sorted(hits, key=lambda h: (bool(DOC.search(h[0])), bool(TEST.search(h[0]))))
         for f, n, text in order[:20]:
             b = blame(path, f, n)[0]
+            if f not in secret: secret[f] = yaml_secret_lines(git(path, "show", "HEAD:" + f).splitlines(), f)
+            if n in secret[f]: text = "[ĐÃ CHE]"
             print("  %s:%d  %s %s | %s" % (hidepath(f), n, b["h"], "BẠN" if b["mail"] in me else "người khác", hide(text.strip(), f)[:110]))
         if len(hits) > 20: print("  ... còn %d dòng, thu hẹp mẫu tìm" % (len(hits) - 20))
         if not hits or all(DOC.search(h[0]) for h in hits):
-            old = git(path, "log", "--no-merges", "--date=short", "--format=%h %ad %aE %s", "-i", "--extended-regexp", "-G", pat, "--", ".", ":(exclude)*.md").splitlines()
+            old = git(path, "log", "--no-textconv", "--no-ext-diff", "--no-merges", "--date=short", "--format=%h %ad %aE %s", "-i", "--extended-regexp", "-G", pat, "--", ".", ":(exclude)*.md").splitlines()
             if old:
                 print("  TỪNG CÓ trong lịch sử, nay không còn trong code:")
                 for ln in old[:6]:
@@ -201,14 +224,15 @@ def show(a):
     if r["kind"] == "employer": die("không xem nội dung repo công ty.")
     if BLOCK.search(a.file): die("%s là loại file hay chứa khoá, không mở." % a.file)
     if not re.match(r"^\d+:\d+$", a.range): die("đoạn cần xem viết dạng DAU:CUOI, ví dụ 10:40")
-    x, y = map(int, a.range.split(":")); total = len(git(r["path"], "show", "HEAD:" + a.file).splitlines())
+    x, y = map(int, a.range.split(":")); body = git(r["path"], "show", "HEAD:" + a.file).splitlines(); total = len(body)
+    secret = yaml_secret_lines(body, a.file)
     x = max(x, 1); y = min(y, total, x + 119)
     if x > total: die("%s chỉ có %d dòng" % (a.file, total))
     pem = False
     for b in blame(r["path"], a.file, x, y):
         t = b["text"]
         if "PRIVATE KEY-----" in t: pem = "BEGIN" in t; t = "[ĐÃ CHE: private key]"
-        elif pem: t = "[ĐÃ CHE]"
+        elif pem or b["n"] in secret: t = "[ĐÃ CHE]"
         print("%4d %s %-3s | %s" % (b["n"], b["h"], "BẠN" if b["mail"] in me else "-", hide(t, a.file)))
 
 if __name__ == "__main__":

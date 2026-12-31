@@ -72,6 +72,21 @@ c, o = run("safe_git.py", "scan", home=E); c2, o2 = run("safe_git.py", "find", "
 ok("repo công ty đã cho phép: chỉ in số tổng", c == 0 and "OutboxPublisher" not in o + o2 and "feat:" not in o + o2, o + o2)
 ok("repo không bị thay đổi", not subprocess.run(["git", "-C", str(R), "status", "--porcelain"], env=ENV, capture_output=True).stdout)
 
+# --- bảo mật ---
+X = Path(tempfile.mkdtemp(prefix="cv-proof-sec-")); R2, H2 = X / "repo", X / "home"; R2.mkdir(); H2.mkdir()
+def g(*a): subprocess.run(["git", "-C", str(R2), *a], check=True, env=dict(ENV, GIT_AUTHOR_NAME="Lan", GIT_AUTHOR_EMAIL=LAN[1], GIT_COMMITTER_NAME="Lan", GIT_COMMITTER_EMAIL=LAN[1]), capture_output=True)
+g("init", "-q")
+(R2 / "a.yml").write_text("db:\n  pass: %s\nencryption_key: %s\nclient_secret: |\n  %s\nport: 8080\n" % (PW, PW, PW), encoding="utf-8")
+(R2 / "n.txt").write_text("hello\n", encoding="utf-8"); (R2 / ".gitattributes").write_text("*.txt diff=x\n", encoding="utf-8")
+g("add", "-A"); g("commit", "-q", "-m", "init"); g("config", "diff.x.textconv", "touch '%s'; cat" % (X / "ran"))
+run("safe_git.py", "init", "--repo", R2, "--kind", "employer", "--me", LAN[1], home=H2)
+c, o = run("safe_git.py", "init", "--repo", R2, "--kind", "private", "--id", "khac", home=H2); ok("không gỡ được cờ công ty bằng tên khác", c != 0, o)
+H3 = X / "home3"; H3.mkdir(); run("safe_git.py", "init", "--repo", R2, "--kind", "private", "--me", LAN[1], home=H3)
+c, o = run("safe_git.py", "show", "repo", "a.yml", "1:9", home=H3); c2, o2 = run("safe_git.py", "find", "repo", "khong-phai", home=H3)
+ok("che pass, encryption_key và khối YAML", PW not in o + o2 and "8080" in o, o + o2)
+run("safe_git.py", "show", "repo", "n.txt", "1:1", home=H3); ok("không chạy textconv của repo", not (X / "ran").exists())
+shutil.rmtree(X, ignore_errors=True)
+
 # --- dữ liệu mẫu cho check_cv.py ---
 (W / "cv-goc.md").write_text("""# Lan Demo
 Full-stack Developer | lan@example.com

@@ -3,7 +3,7 @@ name: cv-proof
 license: MIT
 description: "Soát từng ý trong CV có sẵn của lập trình viên với code và commit thật, đánh dấu câu nào có bằng chứng, câu nào nói quá, câu nào chỉ người viết mới xác nhận được, rồi viết lại CV theo một tin tuyển dụng bằng tiếng Việt và tiếng Anh mà không thêm con số hay kinh nghiệm nào không có nguồn. Dùng khi người dùng nói soát CV, kiểm tra CV, CV có nói quá không, sửa CV theo tin tuyển dụng, CV theo JD, làm CV tiếng Anh từ CV tiếng Việt, tìm bằng chứng cho CV, hoặc đưa file CV kèm repo. Use to audit an existing developer CV or resume against git evidence, find unproven or inflated claims, and tailor it to a job ad in Vietnamese and English. Không dùng để luyện phỏng vấn, viết CV không liên quan tới code, hoặc nộp đơn thay."
 argument-hint: "[file CV] [file hoặc nội dung tin tuyển]"
-allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" *) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/check_cv.py" *)
+allowed-tools: Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" scan *) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" ls *) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" find *) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" show *) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/safe_git.py" scan) Bash(python3 "${CLAUDE_SKILL_DIR}/scripts/check_cv.py" *)
 ---
 
 # cv-proof
