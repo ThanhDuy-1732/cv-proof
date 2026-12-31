@@ -112,15 +112,35 @@ def pick(src, rid):
         if r["id"] == rid:
             if r["kind"] == "employer" and not r.get("ai_ok"):
                 die("repo '%s' của công ty và bạn chưa xác nhận công ty cho phép đưa vào công cụ AI. Bỏ qua repo này, hỏi người dùng thay vì đọc code." % rid)
+            if r["kind"] != "employer" and company_clash(r["path"], src["repos"]):
+                die("repo '%s' trùng, hoặc không kiểm được là khác, với một repo đã khai là của công ty. Không đọc; hỏi người dùng." % rid)
             return r
     die("repo '%s' chưa khai báo. Đang có: %s" % (rid, ", ".join(r["id"] for r in src["repos"])))
 
+def common(p):  # worktree của cùng một repo có chung thư mục này
+    d = Path(git(p, "rev-parse", "--git-common-dir").strip())
+    return (d if d.is_absolute() else Path(p) / d).resolve()
+
 def identity(p):
-    """Dấu nhận repo không phụ thuộc chỗ để: commit gốc và địa chỉ remote."""
+    """Dấu nhận repo không phụ thuộc chỗ để: commit gốc và địa chỉ remote. None là không kiểm được."""
+    if not Path(p).is_dir() or git(p, "rev-parse", "--is-shallow-repository", ok=(0, 128)).strip() != "false": return None
     roots = git(p, "rev-list", "--max-parents=0", "HEAD", ok=(0, 128)).split()
+    if not roots: return None
     urls = git(p, "config", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1)).splitlines()
     norm = (re.sub(r"^\w+://|^[^@/\s]+@|\.git/?$|/$", "", u.split(" ", 1)[1].strip().lower()) for u in urls)
-    return sorted(set(roots) | {re.sub(r"^[^@/]+@", "", u).replace(":", "/") for u in norm})
+    return set(roots) | {re.sub(r"^[^@/]+@", "", u).replace(":", "/") for u in norm}
+
+def company_clash(path, repos):
+    """True nếu path là, hoặc không chứng minh được là khác, một repo đã khai của công ty."""
+    mark = None
+    for r in repos:
+        if r["kind"] != "employer": continue
+        here = Path(r["path"]).is_dir()
+        if here and Path(path).is_dir() and common(r["path"]) == common(path): return True
+        old = set(r.get("identity") or []) | ((identity(r["path"]) or set()) if here else set())
+        mark = mark or identity(path)
+        if not old or not mark or old & mark: return True
+    return False
 
 def init(a):
     top = Path(git(Path(a.repo).expanduser(), "rev-parse", "--show-toplevel").strip())
@@ -131,20 +151,10 @@ def init(a):
     src["me"] = sorted({unicodedata.normalize("NFKC", m).strip().lower() for m in [*src["me"], *me] if m})
     src["hide"] = sorted(set(src["hide"]) | set(a.hide or []))
     rid = a.id or top.name
-    def common(p):  # worktree của cùng một repo có chung thư mục này
-        d = Path(git(p, "rev-parse", "--git-common-dir", ok=(0, 128)).strip() or ".git")
-        return (d if d.is_absolute() else Path(p) / d).resolve()
-    me_dir = common(top)
-    same = [r for r in src["repos"] if r["id"] == rid or (Path(r["path"]).is_dir() and common(r["path"]) == me_dir)]
-    mark = identity(top)
-    def is_company(r):
-        if r["kind"] != "employer": return False
-        if r in same: return True
-        old_mark = r.get("identity") or (identity(r["path"]) if Path(r["path"]).is_dir() else None)
-        return old_mark is None or bool(set(old_mark) & set(mark))  # không kiểm được thì coi là trùng
-    if a.kind != "employer" and any(map(is_company, src["repos"])):
+    same = [r for r in src["repos"] if r["id"] == rid or (Path(r["path"]).is_dir() and common(r["path"]) == common(top))]
+    if a.kind != "employer" and (any(r["kind"] == "employer" for r in same) or company_clash(top, src["repos"])):
         die("repo này trùng, hoặc không kiểm được là khác, với một repo đã khai là của công ty. Nếu khai nhầm, người dùng tự sửa %s." % MINE)
-    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok), "identity": mark}]
+    src["repos"] = [r for r in src["repos"] if r not in same] + [{"id": rid, "path": str(top), "kind": a.kind, "ai_ok": bool(a.ai_ok), "identity": sorted(identity(top) or [])}]
     MINE.parent.mkdir(mode=0o700, exist_ok=True)
     MINE.write_text(json.dumps(src, ensure_ascii=False, indent=2), encoding="utf-8"); MINE.chmod(0o600)
     print("Đã khai báo %s (%s). Email của bạn: %s" % (rid, a.kind, ", ".join(hide(m) for m in src["me"]) or "CHƯA CÓ, thêm --me"))

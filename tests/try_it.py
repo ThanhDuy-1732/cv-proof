@@ -92,7 +92,16 @@ run("safe_git.py", "show", "repo", "n.txt", "1:1", home=H3); ok("không chạy t
 R3 = X / "ban-sao"; subprocess.run(["git", "clone", "-q", str(R2), str(R3)], check=True, env=ENV)
 c, o = run("safe_git.py", "init", "--repo", R3, "--kind", "private", home=H2); ok("bản clone của repo công ty không khai được là private", c != 0, o)
 R4 = X / "khac-han"; subprocess.run(["git", "init", "-q", str(R4)], check=True, env=ENV)
+e4 = dict(ENV, GIT_AUTHOR_NAME="Lan", GIT_AUTHOR_EMAIL=LAN[1], GIT_COMMITTER_NAME="Lan", GIT_COMMITTER_EMAIL=LAN[1])
+subprocess.run(["git", "-C", str(R4), "commit", "-q", "--allow-empty", "-m", "khac"], check=True, env=e4)
 c, o = run("safe_git.py", "init", "--repo", R4, "--kind", "private", home=H2); ok("repo khác hẳn vẫn khai được", c == 0, o)
+H5 = X / "home5"; H5.mkdir()
+run("safe_git.py", "init", "--repo", R3, "--kind", "private", "--me", LAN[1], home=H5)
+run("safe_git.py", "init", "--repo", R2, "--kind", "employer", home=H5)
+c, o = run("safe_git.py", "show", "ban-sao", "n.txt", "1:1", home=H5); ok("khai private trước, công ty sau: vẫn không đọc", c != 0 and "hello" not in o, o)
+R6 = X / "nong"; (R2 / "n.txt").write_text("hello 2\n", encoding="utf-8"); g("commit", "-qam", "hai")
+subprocess.run(["git", "clone", "-q", "--depth", "1", R2.as_uri(), str(R6)], check=True, env=ENV)
+c, o = run("safe_git.py", "init", "--repo", R6, "--kind", "private", home=H2); ok("clone nông của repo công ty không khai được", c != 0, o)
 shutil.rmtree(X, ignore_errors=True)
 
 # --- dữ liệu mẫu cho check_cv.py ---
